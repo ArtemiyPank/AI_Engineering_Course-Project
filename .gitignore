@@ -1,0 +1,22 @@
+AI Engineering Course - Project Description.docx
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+*.egg-info/
+build/
+dist/
+.env
+.env.local
+.idea/workspace.xml
+.idea/tasks.xml
+.idea/dataSources*
+.idea/dbnavigator.xml
+*.log
+.DS_Store
+fixtures/clones/
+.idea

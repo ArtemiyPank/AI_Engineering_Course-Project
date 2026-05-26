@@ -1,0 +1,246 @@
+# Vulnerability Analyzer Platform — compose topology.
+#
+# Conventions:
+#   * Build context is the repo root (`..`) so Dockerfiles can COPY libs/services/migrations.
+#   * Every Python service shares `env_file: ../.env`, plus a small in-file
+#     `environment:` block for compose-only overrides (PYTHONPATH, etc.).
+#   * Internal service-to-service traffic goes over the default bridge network
+#     using the compose service names already wired into .env (COLLECTOR_URL=...).
+#   * Only api_gateway (8000) and dashboard (8501) are published to the host.
+#   * Healthchecks use `curl -fsS` against `/healthz` — curl is installed in
+#     the base image specifically for this purpose.
+
+x-python-build: &python-build
+  context: ..
+  dockerfile: docker/Dockerfile.python
+
+x-python-service: &python-service
+  build: *python-build
+  env_file:
+    - ../.env
+  environment:
+    PYTHONPATH: /app
+  restart: unless-stopped
+
+x-fastapi-healthcheck: &fastapi-healthcheck
+  test: ["CMD", "curl", "-fsS", "http://localhost:8000/healthz"]
+  interval: 10s
+  timeout: 3s
+  retries: 5
+  start_period: 15s
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    env_file:
+      - ../.env
+    environment:
+      # Postgres image only honours POSTGRES_* — these are duplicated from
+      # .env here so the alpine image picks them up even if .env names drift.
+      POSTGRES_USER: ${POSTGRES_USER:-vuln}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-vuln}
+      POSTGRES_DB: ${POSTGRES_DB:-vuln_analyzer}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-vuln} -d ${POSTGRES_DB:-vuln_analyzer}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 10s
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 5s
+    restart: unless-stopped
+
+  # One-shot migration runner. Compose treats `restart: no` + healthy exit as
+  # "completed_successfully", which downstream services depend on.
+  migrate:
+    <<: *python-service
+    command: ["alembic", "upgrade", "head"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+
+  api_gateway:
+    <<: *python-service
+    command:
+      - "uvicorn"
+      - "services.api_gateway.app.main:app"
+      - "--host=0.0.0.0"
+      - "--port=8000"
+    ports:
+      - "8000:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    healthcheck: *fastapi-healthcheck
+
+  collector:
+    <<: *python-service
+    command:
+      - "uvicorn"
+      - "services.collector.app.main:app"
+      - "--host=0.0.0.0"
+      - "--port=8000"
+    # No host port mapping — only the internal compose network reaches it.
+    expose:
+      - "8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    healthcheck: *fastapi-healthcheck
+
+  enrichment:
+    <<: *python-service
+    command:
+      - "uvicorn"
+      - "services.enrichment.app.main:app"
+      - "--host=0.0.0.0"
+      - "--port=8000"
+    expose:
+      - "8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    healthcheck: *fastapi-healthcheck
+
+  priority:
+    <<: *python-service
+    command:
+      - "uvicorn"
+      - "services.priority.app.main:app"
+      - "--host=0.0.0.0"
+      - "--port=8000"
+    expose:
+      - "8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    healthcheck: *fastapi-healthcheck
+
+  exposure:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.exposure
+    env_file:
+      - ../.env
+    environment:
+      PYTHONPATH: /app
+    command:
+      - "uvicorn"
+      - "services.exposure.app.main:app"
+      - "--host=0.0.0.0"
+      - "--port=8000"
+    expose:
+      - "8000"
+    volumes:
+      # Cloned project sources live on a named volume — survives container
+      # restarts so re-scans don't re-clone.
+      - projects_workspace:/workspace
+      # Trivy vulnerability DB cache (~600 MB once warmed up).
+      # NOTE: image runs as UID 1000, so we mount into the app user's HOME.
+      - trivy_db:/home/app/.cache/trivy
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    healthcheck: *fastapi-healthcheck
+    restart: unless-stopped
+
+  worker:
+    # Worker runs scan_project, which shells out to `trivy fs ...`. Use the
+    # same image as the exposure service (it ships the Trivy CLI + git).
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.exposure
+    env_file:
+      - ../.env
+    environment:
+      PYTHONPATH: /app
+    restart: unless-stopped
+    command: ["arq", "services.worker.main.WorkerSettings"]
+    volumes:
+      - projects_workspace:/workspace
+      - trivy_db:/home/app/.cache/trivy
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+
+  # TODO: enable when a dedicated SchedulerSettings (cron jobs) is split out
+  # from WorkerSettings. Until then the cron schedule lives inside the main
+  # worker via arq's `cron_jobs=` and this service is intentionally inactive.
+  #
+  # scheduler:
+  #   <<: *python-service
+  #   command: ["arq", "services.worker.main.SchedulerSettings"]
+  #   depends_on:
+  #     postgres:
+  #       condition: service_healthy
+  #     redis:
+  #       condition: service_healthy
+  #     migrate:
+  #       condition: service_completed_successfully
+
+  dashboard:
+    <<: *python-service
+    command:
+      - "streamlit"
+      - "run"
+      - "services/dashboard/app.py"
+      - "--server.address=0.0.0.0"
+      - "--server.port=8501"
+      - "--server.headless=true"
+    ports:
+      - "8501:8501"
+    depends_on:
+      api_gateway:
+        condition: service_started
+    healthcheck:
+      # Streamlit exposes /_stcore/health for liveness checks.
+      test: ["CMD", "curl", "-fsS", "http://localhost:8501/_stcore/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
+volumes:
+  pgdata:
+  redisdata:
+  trivy_db:
+  projects_workspace:

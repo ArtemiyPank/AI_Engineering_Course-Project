@@ -1,0 +1,79 @@
+# syntax=docker/dockerfile:1.6
+#
+# Exposure Analyzer image — extends the shared Python base with:
+#   - Trivy (pinned 0.70.0) for SCA scans against checked-out projects
+#   - git, so the service can `git clone` user-supplied repositories
+#
+# Trivy is fetched as a static binary from the official GitHub releases to
+# avoid a third-party APT repository (and its key rotation maintenance).
+#
+FROM python:3.12-slim AS base
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1 \
+    PYTHONPATH=/app \
+    TRIVY_VERSION=0.70.0
+
+# System dependencies:
+#   - git: required for `git clone` of target projects
+#   - curl/ca-certificates: healthcheck + Trivy download + TLS
+#   - tini: PID-1 init
+RUN apt-get update \
+    && apt-get install --no-install-recommends -y \
+        ca-certificates \
+        curl \
+        git \
+        tini \
+    && rm -rf /var/lib/apt/lists/*
+
+# Install Trivy. We resolve the host architecture so the same Dockerfile works
+# on linux/amd64 and linux/arm64 build hosts.
+RUN set -eux; \
+    arch="$(dpkg --print-architecture)"; \
+    case "$arch" in \
+        amd64)  trivy_arch="64bit"  ;; \
+        arm64)  trivy_arch="ARM64"  ;; \
+        *) echo "unsupported arch: $arch" >&2; exit 1 ;; \
+    esac; \
+    url="https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/trivy_${TRIVY_VERSION}_Linux-${trivy_arch}.tar.gz"; \
+    curl -fsSL "$url" -o /tmp/trivy.tar.gz; \
+    tar -xzf /tmp/trivy.tar.gz -C /usr/local/bin trivy; \
+    rm /tmp/trivy.tar.gz; \
+    trivy --version
+
+# Non-root user mirrors the base image (UID 1000) so bind-mounted volumes
+# behave identically across services.
+RUN groupadd --system --gid 1000 app \
+    && useradd --system --uid 1000 --gid app --home /app --shell /bin/bash app
+
+WORKDIR /app
+
+# Workspace for cloned projects + Trivy DB cache. Pre-create with proper
+# ownership so the non-root user can write to mounted volumes.
+RUN mkdir -p /workspace /home/app/.cache/trivy \
+    && chown -R app:app /workspace /home/app
+
+COPY --chown=app:app pyproject.toml ./
+RUN mkdir -p libs services \
+    && touch libs/__init__.py services/__init__.py \
+    && pip install --upgrade pip \
+    && pip install -e .
+
+COPY --chown=app:app libs/ ./libs/
+COPY --chown=app:app services/ ./services/
+COPY --chown=app:app migrations/ ./migrations/
+COPY --chown=app:app alembic.ini ./alembic.ini
+
+RUN chown -R app:app /app
+
+USER app
+
+# Trivy stores its vuln DB under $HOME/.cache/trivy by default; explicit env
+# var makes the compose volume mount (`trivy_db:/home/app/.cache/trivy`)
+# unambiguous regardless of the effective HOME.
+ENV TRIVY_CACHE_DIR=/home/app/.cache/trivy
+
+ENTRYPOINT ["/usr/bin/tini", "--"]
+CMD ["python", "-c", "print('override me via compose `command:`')"]

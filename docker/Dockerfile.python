@@ -1,0 +1,67 @@
+# syntax=docker/dockerfile:1.6
+#
+# Base image for all Python microservices of the Vulnerability Analyzer Platform.
+# Builds the project as an editable install so that every service shares the
+# same runtime environment (libs/common, services.*). Individual services pick
+# their entrypoint via `command:` in docker-compose.
+#
+FROM python:3.12-slim AS base
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1 \
+    PYTHONPATH=/app
+
+# Minimal system deps:
+#   - curl: used by container healthchecks (`curl -fsS http://localhost:.../healthz`)
+#   - ca-certificates: TLS for outbound API calls (NVD, GHSA, Anthropic)
+#   - tini: PID-1 init so SIGTERM is forwarded to uvicorn/arq workers
+# Build-time toolchain (gcc) is intentionally omitted; the listed dependencies
+# ship manylinux wheels for cp312.
+RUN apt-get update \
+    && apt-get install --no-install-recommends -y \
+        ca-certificates \
+        curl \
+        tini \
+    && rm -rf /var/lib/apt/lists/*
+
+# Non-root user (UID/GID 1000) — matches the typical host user, which keeps
+# bind-mounted source readable in dev without chown gymnastics.
+RUN groupadd --system --gid 1000 app \
+    && useradd --system --uid 1000 --gid app --home /app --shell /bin/bash app
+
+WORKDIR /app
+
+# Workspace dir for cloned/linked project sources (shared volume with exposure
+# service). Pre-create with `app:app` ownership so the non-root user can write
+# even when an empty named volume is mounted on top.
+RUN mkdir -p /workspace && chown -R app:app /workspace
+
+# Install Python dependencies first to keep the layer cache warm across code
+# changes. We copy only the project metadata, then create an empty package
+# tree so `pip install -e .` can resolve the editable install. The real source
+# is layered on top in the next step.
+COPY --chown=app:app pyproject.toml ./
+RUN mkdir -p libs services \
+    && touch libs/__init__.py services/__init__.py \
+    && pip install --upgrade pip \
+    && pip install -e .
+
+# Application source. Layered after dependency install so that touching code
+# does not invalidate the (expensive) pip layer.
+COPY --chown=app:app libs/ ./libs/
+COPY --chown=app:app services/ ./services/
+COPY --chown=app:app migrations/ ./migrations/
+
+# Alembic config lives at the repo root and is required by `alembic upgrade`.
+COPY --chown=app:app alembic.ini ./alembic.ini
+
+RUN chown -R app:app /app
+
+USER app
+
+# tini reaps zombies and forwards signals; compose still drives the actual
+# process via `command:`.
+ENTRYPOINT ["/usr/bin/tini", "--"]
+CMD ["python", "-c", "print('override me via compose `command:`')"]
