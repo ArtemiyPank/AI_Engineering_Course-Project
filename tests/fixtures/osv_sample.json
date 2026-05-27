@@ -1,0 +1,52 @@
+{
+  "schema_version": "1.6.0",
+  "id": "GHSA-j3vx-cx2r-pvg8",
+  "aliases": ["CVE-2024-12345"],
+  "related": ["CGA-xxxx-yyyy-zzzz"],
+  "summary": "Sample vulnerability in fake-package",
+  "details": "A sample OSV record used purely for unit-tests. It mimics the real GHSA structure: aliases, severity blocks (CVSS_V3 + CVSS_V4), affected packages with ranges/versions, references.",
+  "severity": [
+    {
+      "type": "CVSS_V3",
+      "score": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"
+    },
+    {
+      "type": "CVSS_V4",
+      "score": "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N"
+    }
+  ],
+  "published": "2024-03-14T12:00:00Z",
+  "modified": "2024-04-01T08:30:00Z",
+  "withdrawn": null,
+  "affected": [
+    {
+      "package": {
+        "ecosystem": "PyPI",
+        "name": "fake-package",
+        "purl": "pkg:pypi/fake-package"
+      },
+      "ranges": [
+        {
+          "type": "ECOSYSTEM",
+          "events": [
+            {"introduced": "0"},
+            {"fixed": "1.2.3"}
+          ]
+        }
+      ],
+      "versions": ["1.0.0", "1.1.0", "1.2.0", "1.2.2"],
+      "database_specific": {
+        "source": "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2024/03/GHSA-j3vx-cx2r-pvg8/GHSA-j3vx-cx2r-pvg8.json"
+      }
+    }
+  ],
+  "references": [
+    {"type": "ADVISORY", "url": "https://github.com/advisories/GHSA-j3vx-cx2r-pvg8"},
+    {"type": "WEB", "url": "https://example.com/fake-package/security/advisories/1"}
+  ],
+  "database_specific": {
+    "severity": "CRITICAL",
+    "github_reviewed": true,
+    "cwe_ids": ["CWE-79"]
+  }
+}
