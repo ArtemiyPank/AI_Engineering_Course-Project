@@ -1,0 +1,64 @@
+{
+  "data": {
+    "securityAdvisory": {
+      "ghsaId": "GHSA-jfh8-c2jp-5v3q",
+      "summary": "Remote code injection in Log4j",
+      "description": "Apache Log4j2 versions <=2.14.1 JNDI features used in configuration, log messages, and parameters do not protect against attacker-controlled LDAP and other JNDI related endpoints. An attacker who can control log messages or log message parameters can execute arbitrary code loaded from LDAP servers when message lookup substitution is enabled.",
+      "severity": "CRITICAL",
+      "publishedAt": "2021-12-10T00:21:45Z",
+      "updatedAt": "2024-03-15T12:00:00Z",
+      "withdrawnAt": null,
+      "cvss": {
+        "score": 10.0,
+        "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:C/C:H/I:H/A:H"
+      },
+      "cwes": {
+        "nodes": [
+          {
+            "cweId": "CWE-20",
+            "name": "Improper Input Validation",
+            "description": "The product receives input or data, but it does not validate or incorrectly validates that the input has the properties that are required to process the data safely and correctly."
+          },
+          {
+            "cweId": "CWE-400",
+            "name": "Uncontrolled Resource Consumption",
+            "description": "The product does not properly control the allocation and maintenance of a limited resource."
+          },
+          {
+            "cweId": "CWE-502",
+            "name": "Deserialization of Untrusted Data",
+            "description": "The product deserializes untrusted data without sufficiently verifying that the resulting data will be valid."
+          }
+        ]
+      },
+      "identifiers": [
+        {"type": "GHSA", "value": "GHSA-jfh8-c2jp-5v3q"},
+        {"type": "CVE", "value": "CVE-2021-44228"}
+      ],
+      "references": [
+        {"url": "https://nvd.nist.gov/vuln/detail/CVE-2021-44228"},
+        {"url": "https://logging.apache.org/log4j/2.x/security.html"},
+        {"url": "https://github.com/advisories/GHSA-jfh8-c2jp-5v3q"}
+      ],
+      "vulnerabilities": {
+        "nodes": [
+          {
+            "package": {"ecosystem": "MAVEN", "name": "org.apache.logging.log4j:log4j-core"},
+            "firstPatchedVersion": {"identifier": "2.3.1"},
+            "vulnerableVersionRange": ">= 2.0-beta9, < 2.3.1"
+          },
+          {
+            "package": {"ecosystem": "MAVEN", "name": "org.apache.logging.log4j:log4j-core"},
+            "firstPatchedVersion": {"identifier": "2.12.2"},
+            "vulnerableVersionRange": ">= 2.4, < 2.12.2"
+          },
+          {
+            "package": {"ecosystem": "MAVEN", "name": "org.apache.logging.log4j:log4j-core"},
+            "firstPatchedVersion": {"identifier": "2.15.0"},
+            "vulnerableVersionRange": ">= 2.13.0, < 2.15.0"
+          }
+        ]
+      }
+    }
+  }
+}
