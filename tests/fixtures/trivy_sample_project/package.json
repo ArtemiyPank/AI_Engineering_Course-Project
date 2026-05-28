@@ -1,0 +1,9 @@
+{
+  "name": "trivy-sample-project",
+  "version": "1.0.0",
+  "description": "Fixture project with intentionally vulnerable lodash@4.17.0 for Trivy integration tests.",
+  "license": "ISC",
+  "dependencies": {
+    "lodash": "4.17.0"
+  }
+}
